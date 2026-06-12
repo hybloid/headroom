@@ -309,13 +309,30 @@ class SessionTrackerStore:
 
         Priority:
         1. x-headroom-session-id header (explicit)
-        2. Hash of (model + system prompt) — stable per conversation
+        2. x-claude-code-session-id (+ x-claude-code-agent-id) headers —
+           Claude Code sends a stable per-conversation id on every request;
+           subagents additionally carry an agent id (each subagent is its
+           own conversation and must get its own tracker)
+        3. Hash of (model + system prompt) — stable per conversation
         """
         # Check for explicit session header
         if hasattr(request, "headers"):
             session_header = request.headers.get("x-headroom-session-id")
             if session_header:
                 return str(session_header)
+            # Claude Code clients send a stable per-conversation session id.
+            # Without this, the fallback below degenerates for Anthropic-format
+            # requests: `system` is a top-level param there (no role=="system"
+            # entries in `messages`), so the hash collapses to f"{model}:" and
+            # ALL conversations on one model share a single tracker — frozen-
+            # prefix protection misfires across conversations and the sticky
+            # CCR tool flips in/out of body["tools"], busting the prompt cache.
+            cc_session = request.headers.get("x-claude-code-session-id")
+            if cc_session:
+                cc_agent = request.headers.get("x-claude-code-agent-id")
+                if cc_agent:
+                    return f"cc:{cc_session}:{cc_agent}"
+                return f"cc:{cc_session}"
 
         # Fall back to hashing model + system prompt
         system_content = ""
